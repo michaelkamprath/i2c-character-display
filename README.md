@@ -92,6 +92,15 @@ of commands. For example:
 ```rust
 lcd.backlight(true)?.clear()?.home()?.print("Hello, world!")?;
 ```
+
+### Error Handling
+The library uses `CharacterDisplayError` for all error conditions. Common variants include:
+- `I2cError(I2C::Error)` - An I2C bus error occurred
+- `RowOutOfRange` / `ColumnOutOfRange` - Cursor position is outside display bounds
+- `UnsupportedOperationWithMessage(&'static str)` - An operation is not supported by the current display/controller (e.g., backlight control on AiP31068, reading on ST7032i)
+- `ReadNotSupported` - Reading from the display is not supported by the I2C adapter
+
+The library provides `From<&CharacterDisplayError>` for `&'static str` to convert errors to human-readable messages.
 ### Reading from the display
 Some I2C adapters support reading data from the HD44780 controller. For the I2C adapters that support it, the `read_device_data` method can be used to read
 from either the CGRAM or DDRAM at the current cursor position. The `read_address_counter` method can be used to read the address counter from the HD44780 controller.

@@ -272,7 +272,7 @@ where
     ///
     /// # Returns
     /// - `Ok(())` if the operation is successful.
-    /// - `Err(CharacterDisplayError::UnsupportedOperation)` if the device does not support backlight control.
+    /// - `Err(CharacterDisplayError::UnsupportedOperationWithMessage)` if the device does not support backlight control.
     ///
     /// # Example
     /// ```rust
@@ -284,7 +284,7 @@ where
     ///
     /// # Notes
     /// Some devices, such as the AiP31068 controller, do not support backlight control. In such cases,
-    /// this method will return an `Err(CharacterDisplayError::UnsupportedOperation)`.
+    /// this method will return an `Err(CharacterDisplayError::UnsupportedOperationWithMessage("backlight"))`.
     fn backlight(
         &mut self,
         device: &mut DEVICE,
@@ -297,8 +297,8 @@ where
     /// - `device`: A mutable reference to the device implementing `DeviceHardwareTrait`.
     /// - `location`: The memory location (0-7) to store the custom character.
     /// - `charmap`: An array of 8 bytes representing the custom character. Note that the first
-    ///    five bits of each byte are used to define the character shape, while the last three bits
-    ///    are ignored. Byte 0 is the top row of the character, and byte 7 is the bottom row.
+    ///   five bits of each byte are used to define the character shape, while the last three bits
+    ///   are ignored. Byte 0 is the top row of the character, and byte 7 is the bottom row.
     ///
     /// # Returns
     /// - `Ok(())` if the operation is successful.
@@ -339,7 +339,7 @@ where
     /// # Returns
     /// - `Ok(u8)` containing the address counter value if the operation is successful.
     /// - `Err(CharacterDisplayError<I2C>)` if an error occurs during the operation.
-    /// - `Err(CharacterDisplayError::UnsupportedOperation)` if the device does not support reading the address counter.
+    /// - `Err(CharacterDisplayError::UnsupportedOperationWithMessage)` if the device does not support reading the address counter.
     fn read_address_counter(
         &mut self,
         _device: &mut DEVICE,
@@ -360,7 +360,7 @@ where
     /// # Returns
     /// - `Ok(())` if the operation is successful.
     /// - `Err(CharacterDisplayError<I2C>)` if an error occurs during the operation.
-    /// - `Err(CharacterDisplayError::UnsupportedOperation)` if the device does not support contrast adjustment.
+    /// - `Err(CharacterDisplayError::UnsupportedOperationWithMessage)` if the device does not support contrast adjustment.
     fn set_contrast(
         &mut self,
         _device: &mut DEVICE,

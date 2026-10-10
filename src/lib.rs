@@ -211,12 +211,6 @@ where
     FormattingError(core::fmt::Error),
     /// The discplay type is not compatible with specific adapter.
     UnsupportedDisplayType,
-    /// The requested operation is not supported by the adapter or controller
-    #[deprecated(
-        since = "0.5.0",
-        note = "Use `UnsupportedOperationWithMessage` instead"
-    )]
-    UnsupportedOperation,
     /// The requested operation is not supported by the adapter or controller.
     /// The string provides the name of the unsupported operation.
     UnsupportedOperationWithMessage(&'static str),
@@ -240,8 +234,6 @@ where
             Self::ColumnOutOfRange => write!(f, "ColumnOutOfRange"),
             Self::FormattingError(arg0) => f.debug_tuple("FormattingError").field(arg0).finish(),
             Self::UnsupportedDisplayType => write!(f, "UnsupportedDisplayType"),
-            #[allow(deprecated)]
-            Self::UnsupportedOperation => write!(f, "UnsupportedOperation"),
             Self::UnsupportedOperationWithMessage(arg0) => f
                 .debug_tuple("UnsupportedOperationWithMessage")
                 .field(arg0)
@@ -265,8 +257,6 @@ where
             Self::ColumnOutOfRange => Self::ColumnOutOfRange,
             Self::FormattingError(arg0) => Self::FormattingError(*arg0),
             Self::UnsupportedDisplayType => Self::UnsupportedDisplayType,
-            #[allow(deprecated)]
-            Self::UnsupportedOperation => Self::UnsupportedOperation,
             Self::UnsupportedOperationWithMessage(arg0) => {
                 Self::UnsupportedOperationWithMessage(arg0)
             }
@@ -296,8 +286,6 @@ where
             (Self::ColumnOutOfRange, Self::ColumnOutOfRange) => true,
             (Self::FormattingError(lhs), Self::FormattingError(rhs)) => lhs == rhs,
             (Self::UnsupportedDisplayType, Self::UnsupportedDisplayType) => true,
-            #[allow(deprecated)]
-            (Self::UnsupportedOperation, Self::UnsupportedOperation) => true,
             (
                 Self::UnsupportedOperationWithMessage(lhs),
                 Self::UnsupportedOperationWithMessage(rhs),
@@ -330,8 +318,6 @@ where
             CharacterDisplayError::ColumnOutOfRange => "Column out of range",
             CharacterDisplayError::FormattingError(_) => "Formatting error",
             CharacterDisplayError::UnsupportedDisplayType => "Unsupported display type",
-            #[allow(deprecated)]
-            CharacterDisplayError::UnsupportedOperation => "Unsupported operation",
             CharacterDisplayError::UnsupportedOperationWithMessage(_) => "Unsupported operation",
             CharacterDisplayError::ReadNotSupported => "Read operation not supported",
             CharacterDisplayError::BadDeviceId => "Bad device ID",

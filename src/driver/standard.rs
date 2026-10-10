@@ -52,7 +52,6 @@ pub struct StandardCharacterDisplayHandler {
     display_mode: u8,
 }
 
-
 impl StandardCharacterDisplayHandler {
     pub fn get_display_function(&self) -> u8 {
         self.display_function
