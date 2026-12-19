@@ -283,4 +283,201 @@ mod tests {
 
         device.i2c().done();
     }
+
+    #[test]
+    fn test_home_sends_return_home() {
+        let expected_i2c_transactions = std::vec![
+            // RETURNHOME = 0x02 with a command control byte
+            I2cTransaction::write(0x3e, std::vec![0x00, 0x02]),
+        ];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut device = AIP31068::new(DeviceSetupConfig {
+            i2c,
+            address: 0x3e,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        });
+        let mut actions = StandardCharacterDisplayHandler::default();
+
+        assert!(actions.home(&mut device).is_ok());
+
+        device.i2c().done();
+    }
+
+    #[test]
+    fn test_set_cursor_sends_ddram_address() {
+        // row 1, column 5 on a 16x2 display: SETDDRAMADDR | (5 + 0x40) = 0xC5
+        let expected_i2c_transactions =
+            std::vec![I2cTransaction::write(0x3e, std::vec![0x00, 0xC5]),];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut device = AIP31068::new(DeviceSetupConfig {
+            i2c,
+            address: 0x3e,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        });
+        let mut actions = StandardCharacterDisplayHandler::default();
+
+        assert!(actions.set_cursor(&mut device, 5, 1).is_ok());
+
+        device.i2c().done();
+    }
+
+    #[test]
+    fn test_set_cursor_out_of_range() {
+        let i2c = I2cMock::new(&[]);
+        let mut device = AIP31068::new(DeviceSetupConfig {
+            i2c,
+            address: 0x3e,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        });
+        let mut actions = StandardCharacterDisplayHandler::default();
+
+        // column 20 is out of range for a 16-column display
+        assert!(matches!(
+            actions.set_cursor(&mut device, 20, 0),
+            Err(CharacterDisplayError::ColumnOutOfRange)
+        ));
+        // row 2 is out of range for a 2-row display
+        assert!(matches!(
+            actions.set_cursor(&mut device, 0, 2),
+            Err(CharacterDisplayError::RowOutOfRange)
+        ));
+
+        device.i2c().done();
+    }
+
+    #[test]
+    fn test_show_cursor_and_blink_update_display_control() {
+        let expected_i2c_transactions = std::vec![
+            // show_cursor(true): display_control 0x00 -> 0x02, DISPLAYCONTROL | 0x02 = 0x0A
+            I2cTransaction::write(0x3e, std::vec![0x00, 0x0A]),
+            // blink_cursor(true): display_control 0x02 -> 0x03, DISPLAYCONTROL | 0x03 = 0x0B
+            I2cTransaction::write(0x3e, std::vec![0x00, 0x0B]),
+        ];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut device = AIP31068::new(DeviceSetupConfig {
+            i2c,
+            address: 0x3e,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        });
+        let mut actions = StandardCharacterDisplayHandler::default();
+
+        assert!(actions.show_cursor(&mut device, true).is_ok());
+        assert!(actions.blink_cursor(&mut device, true).is_ok());
+
+        device.i2c().done();
+    }
+
+    #[test]
+    fn test_show_display() {
+        // show_display(true): display_control 0x00 -> 0x04, DISPLAYCONTROL | 0x04 = 0x0C
+        let expected_i2c_transactions =
+            std::vec![I2cTransaction::write(0x3e, std::vec![0x00, 0x0C]),];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut device = AIP31068::new(DeviceSetupConfig {
+            i2c,
+            address: 0x3e,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        });
+        let mut actions = StandardCharacterDisplayHandler::default();
+
+        assert!(actions.show_display(&mut device, true).is_ok());
+
+        device.i2c().done();
+    }
+
+    #[test]
+    fn test_scroll_left_and_right() {
+        let expected_i2c_transactions = std::vec![
+            // CURSORSHIFT | DISPLAYMOVE | MOVELEFT = 0x18
+            I2cTransaction::write(0x3e, std::vec![0x00, 0x18]),
+            // CURSORSHIFT | DISPLAYMOVE | MOVERIGHT = 0x1C
+            I2cTransaction::write(0x3e, std::vec![0x00, 0x1C]),
+        ];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut device = AIP31068::new(DeviceSetupConfig {
+            i2c,
+            address: 0x3e,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        });
+        let mut actions = StandardCharacterDisplayHandler::default();
+
+        assert!(actions.scroll_left(&mut device).is_ok());
+        assert!(actions.scroll_right(&mut device).is_ok());
+
+        device.i2c().done();
+    }
+
+    #[test]
+    fn test_autoscroll() {
+        // autoscroll(true): display_mode 0x00 -> 0x01, ENTRYMODESET | 0x01 = 0x05
+        let expected_i2c_transactions =
+            std::vec![I2cTransaction::write(0x3e, std::vec![0x00, 0x05]),];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut device = AIP31068::new(DeviceSetupConfig {
+            i2c,
+            address: 0x3e,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        });
+        let mut actions = StandardCharacterDisplayHandler::default();
+
+        assert!(actions.autoscroll(&mut device, true).is_ok());
+
+        device.i2c().done();
+    }
+
+    #[test]
+    fn test_backlight_unsupported() {
+        let i2c = I2cMock::new(&[]);
+        let mut device = AIP31068::new(DeviceSetupConfig {
+            i2c,
+            address: 0x3e,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        });
+        let mut actions = StandardCharacterDisplayHandler::default();
+
+        assert!(matches!(
+            actions.backlight(&mut device, true),
+            Err(CharacterDisplayError::UnsupportedOperationWithMessage(_))
+        ));
+
+        device.i2c().done();
+    }
+
+    #[test]
+    fn test_read_unsupported() {
+        let i2c = I2cMock::new(&[]);
+        let mut device = AIP31068::new(DeviceSetupConfig {
+            i2c,
+            address: 0x3e,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        });
+        let mut actions = StandardCharacterDisplayHandler::default();
+
+        let mut buffer = [0u8; 1];
+        assert!(matches!(
+            actions.read_device_data(&mut device, &mut buffer),
+            Err(CharacterDisplayError::UnsupportedOperationWithMessage(_))
+        ));
+        assert!(matches!(
+            actions.read_address_counter(&mut device),
+            Err(CharacterDisplayError::UnsupportedOperationWithMessage(_))
+        ));
+
+        device.i2c().done();
+    }
 }

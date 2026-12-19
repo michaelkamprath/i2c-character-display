@@ -1087,4 +1087,296 @@ mod lib_tests {
             CharacterDisplayError::<CountingI2c>::UnsupportedOperationWithMessage("b")
         );
     }
+
+    /// Build the I2C write transactions that the generic PCF8574T adapter
+    /// produces when bytes are sent over the 4-bit interface: every byte goes
+    /// out as a high and a low nibble, each with the enable line pulsed high
+    /// and then low.
+    fn pcf8574t_writes(
+        address: u8,
+        rs: bool,
+        backlight: bool,
+        bytes: &[u8],
+    ) -> std::vec::Vec<I2cTransaction> {
+        let mut transactions = std::vec::Vec::new();
+        for &byte in bytes {
+            for &nibble in &[byte >> 4, byte & 0x0F] {
+                for &enable in &[true, false] {
+                    let enable_bit = if enable { 0x04 } else { 0x00 };
+                    let mut value = (nibble << 4) | enable_bit;
+                    if rs {
+                        value |= 0x01;
+                    }
+                    if backlight {
+                        value |= 0x08;
+                    }
+                    transactions.push(I2cTransaction::write(address, std::vec![value]));
+                }
+            }
+        }
+        transactions
+    }
+
+    /// The AiP31068 controller is initialized in 8-bit mode with a short
+    /// command sequence: function set, display control, clear, entry mode.
+    #[test]
+    fn test_character_display_aip31068_init() {
+        let i2c_address = 0x3e_u8;
+        let expected_i2c_transactions = std::vec![
+            // FUNCTIONSET | 2LINE | 5X8_DOTS = 0x20 | 0x08 = 0x28
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x28]),
+            // DISPLAYCONTROL | DISPLAYON = 0x08 | 0x04 = 0x0C
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x0C]),
+            // CLEARDISPLAY = 0x01
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x01]),
+            // ENTRYMODESET | ENTRYLEFT = 0x04 | 0x02 = 0x06
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x06]),
+        ];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut lcd = CharacterDisplayAIP31068::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+        assert!(lcd.init().is_ok());
+
+        lcd.i2c().done();
+    }
+
+    /// The ST7032i controller needs a longer initialization that visits
+    /// extended instruction mode to set the oscillator and contrast before
+    /// returning to normal instructions.
+    #[test]
+    fn test_character_display_st7032i_init() {
+        let i2c_address = 0x3e_u8;
+        let expected_i2c_transactions = std::vec![
+            // FUNCTIONSET | 8BITMODE | 2LINE | 5X8_DOTS = 0x20 | 0x18 = 0x38
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x38]),
+            // FUNCTIONSET | ... | INSTRUCTION_EXTENSION = 0x38 | 0x01 = 0x39
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x39]),
+            // set internal oscillator frequency
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x14]),
+            // SET_CONTRAST_LOW | 0x08 = 0x70 | 0x08 = 0x78
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x78]),
+            // set power/icon/contrast control
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x5E]),
+            // set follower control
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x6A]),
+            // return to normal instructions: FUNCTIONSET | 8BITMODE | 2LINE = 0x38
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x38]),
+            // DISPLAYCONTROL | DISPLAYON = 0x0C
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x0C]),
+            // CLEARDISPLAY = 0x01
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x01]),
+            // ENTRYMODESET | ENTRYLEFT = 0x06
+            I2cTransaction::write(i2c_address, std::vec![0x00, 0x06]),
+        ];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut lcd = CharacterDisplayST7032i::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+        assert!(lcd.init().is_ok());
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_new_with_address_and_display_type() {
+        // a custom I2C address is used for every transaction
+        let expected_i2c_transactions = pcf8574t_writes(0x3F, false, false, &[0x01]); // CLEARDISPLAY
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut lcd = CharacterDisplayPCF8574T::new_with_address(
+            i2c,
+            0x3F,
+            LcdDisplayType::Lcd16x2,
+            NoopDelay::new(),
+        );
+        assert!(lcd.display_type() == LcdDisplayType::Lcd16x2);
+        assert!(lcd.clear().is_ok());
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_clear_and_home() {
+        let mut expected = pcf8574t_writes(0x27, false, false, &[0x01]); // CLEARDISPLAY
+        expected.extend(pcf8574t_writes(0x27, false, false, &[0x02])); // RETURNHOME
+
+        let i2c = I2cMock::new(&expected);
+        let mut lcd = CharacterDisplayPCF8574T::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+        assert!(lcd.clear().is_ok());
+        assert!(lcd.home().is_ok());
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_set_cursor() {
+        // row 1, column 5 on a 16x2 display: SETDDRAMADDR | (5 + 0x40) = 0xC5
+        let expected = pcf8574t_writes(0x27, false, false, &[0xC5]);
+
+        let i2c = I2cMock::new(&expected);
+        let mut lcd = CharacterDisplayPCF8574T::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+        assert!(lcd.set_cursor(5, 1).is_ok());
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_set_cursor_out_of_range() {
+        let i2c = I2cMock::new(&[]);
+        let mut lcd = CharacterDisplayPCF8574T::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+
+        // column 20 is out of range for a 16-column display
+        assert!(matches!(
+            lcd.set_cursor(20, 0),
+            Err(CharacterDisplayError::ColumnOutOfRange)
+        ));
+        // row 2 is out of range for a 2-row display
+        assert!(matches!(
+            lcd.set_cursor(0, 2),
+            Err(CharacterDisplayError::RowOutOfRange)
+        ));
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_print() {
+        // "hi" sent as data bytes
+        let expected = pcf8574t_writes(0x27, true, false, &[0x68, 0x69]);
+
+        let i2c = I2cMock::new(&expected);
+        let mut lcd = CharacterDisplayPCF8574T::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+        assert!(lcd.print("hi").is_ok());
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_write_macro() {
+        use core::fmt::Write;
+        // "hi" via the core::fmt::Write implementation
+        let expected = pcf8574t_writes(0x27, true, false, &[0x68, 0x69]);
+
+        let i2c = I2cMock::new(&expected);
+        let mut lcd = CharacterDisplayPCF8574T::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+        write!(lcd, "hi").unwrap();
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_display_control() {
+        let mut expected = std::vec::Vec::new();
+        // show_cursor(true): display_control 0x00 -> 0x02, sends 0x08 | 0x02 = 0x0A
+        expected.extend(pcf8574t_writes(0x27, false, false, &[0x0A]));
+        // blink_cursor(true): display_control 0x02 -> 0x03, sends 0x08 | 0x03 = 0x0B
+        expected.extend(pcf8574t_writes(0x27, false, false, &[0x0B]));
+        // show_display(true): display_control 0x03 -> 0x07, sends 0x08 | 0x07 = 0x0F
+        expected.extend(pcf8574t_writes(0x27, false, false, &[0x0F]));
+
+        let i2c = I2cMock::new(&expected);
+        let mut lcd = CharacterDisplayPCF8574T::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+        assert!(lcd.show_cursor(true).is_ok());
+        assert!(lcd.blink_cursor(true).is_ok());
+        assert!(lcd.show_display(true).is_ok());
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_scroll_entry_mode_and_autoscroll() {
+        let mut expected = std::vec::Vec::new();
+        // scroll_display_left: CURSORSHIFT | DISPLAYMOVE | MOVELEFT = 0x18
+        expected.extend(pcf8574t_writes(0x27, false, false, &[0x18]));
+        // scroll_display_right: CURSORSHIFT | DISPLAYMOVE | MOVERIGHT = 0x1C
+        expected.extend(pcf8574t_writes(0x27, false, false, &[0x1C]));
+        // left_to_right: display_mode 0x00 -> 0x02, sends ENTRYMODESET | 0x02 = 0x06
+        expected.extend(pcf8574t_writes(0x27, false, false, &[0x06]));
+        // right_to_left: display_mode 0x02 -> 0x00, sends ENTRYMODESET | 0x00 = 0x04
+        expected.extend(pcf8574t_writes(0x27, false, false, &[0x04]));
+        // autoscroll(true): display_mode 0x00 -> 0x01, sends ENTRYMODESET | 0x01 = 0x05
+        expected.extend(pcf8574t_writes(0x27, false, false, &[0x05]));
+
+        let i2c = I2cMock::new(&expected);
+        let mut lcd = CharacterDisplayPCF8574T::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+        assert!(lcd.scroll_display_left().is_ok());
+        assert!(lcd.scroll_display_right().is_ok());
+        assert!(lcd.left_to_right().is_ok());
+        assert!(lcd.right_to_left().is_ok());
+        assert!(lcd.autoscroll(true).is_ok());
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_create_char() {
+        let charmap = [
+            0b11011, 0b10001, 0b11011, 0b00000, 0b00000, 0b00100, 0b01110, 0b10001,
+        ];
+        let mut expected = std::vec::Vec::new();
+        // SETCGRAMADDR | (2 << 3) = 0x40 | 0x10 = 0x50 (command)
+        expected.extend(pcf8574t_writes(0x27, false, false, &[0x50]));
+        // the eight charmap bytes (data)
+        expected.extend(pcf8574t_writes(0x27, true, false, &charmap));
+
+        let i2c = I2cMock::new(&expected);
+        let mut lcd = CharacterDisplayPCF8574T::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+        assert!(lcd.create_char(2, charmap).is_ok());
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_backlight() {
+        // backlight on then off: single GPIO writes of the whole bitfield
+        let expected_i2c_transactions = std::vec![
+            I2cTransaction::write(0x27, std::vec![0b0000_1000]), // backlight on
+            I2cTransaction::write(0x27, std::vec![0b0000_0000]), // backlight off
+        ];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut lcd = CharacterDisplayPCF8574T::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+        assert!(lcd.backlight(true).is_ok());
+        assert!(lcd.backlight(false).is_ok());
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_set_contrast_unsupported() {
+        // the HD44780 action layer does not support contrast adjustment
+        let i2c = I2cMock::new(&[]);
+        let mut lcd = CharacterDisplayPCF8574T::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+
+        let result = lcd.set_contrast(0x24);
+        assert!(matches!(
+            result,
+            Err(CharacterDisplayError::UnsupportedOperationWithMessage(_))
+        ));
+
+        lcd.i2c().done();
+    }
+
+    #[test]
+    fn test_facade_supports_reads() {
+        assert!(CharacterDisplayPCF8574T::<I2cMock, NoopDelay>::supports_reads());
+        assert!(!AdafruitLCDBackpack::<I2cMock, NoopDelay>::supports_reads());
+    }
+
+    #[test]
+    fn test_facade_read_not_supported_on_adafruit() {
+        let i2c = I2cMock::new(&[]);
+        let mut lcd = AdafruitLCDBackpack::new(i2c, LcdDisplayType::Lcd16x2, NoopDelay::new());
+
+        let mut buffer = [0u8; 1];
+        assert!(matches!(
+            lcd.read_device_data(&mut buffer),
+            Err(CharacterDisplayError::ReadNotSupported)
+        ));
+        assert!(matches!(
+            lcd.read_address_counter(),
+            Err(CharacterDisplayError::ReadNotSupported)
+        ));
+
+        lcd.i2c().done();
+    }
 }
