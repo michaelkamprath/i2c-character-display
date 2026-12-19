@@ -9,7 +9,7 @@ const CONTROL_LAST_BYTE: u8 = 0b0000_0000; // Last control byte. Only a stream o
 const CONTROL_RS_DATA: u8 = 0b0100_0000;
 const CONTROL_RS_COMMAND: u8 = 0b0000_0000;
 
-const MAX_BUFFER_SIZE: usize = 82; // 80 bytes of data + 2 control bytes.
+const MAX_BUFFER_SIZE: usize = 82; // one control byte + up to 81 bytes of data.
 
 /// AIP31068 device driver implementation
 pub struct AIP31068<I2C, DELAY>
@@ -269,5 +269,25 @@ mod lib_tests {
             )
             .is_ok());
         device.config.i2c.done();
+    }
+
+    /// The buffer holds one control byte plus at most 81 bytes of data, so an
+    /// 82-byte write must be rejected with `BufferTooSmall`.
+    #[test]
+    fn test_write_bytes_buffer_too_small() {
+        let i2c_address = 0x3e;
+        let data = [0x41u8; 82];
+        let i2c = I2cMock::new(&[]);
+        let device = DeviceSetupConfig {
+            i2c,
+            address: i2c_address,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        };
+        let mut driver = AIP31068::new(device);
+
+        let result = driver.write_bytes(true, &data);
+        assert!(matches!(result, Err(CharacterDisplayError::BufferTooSmall)));
+        driver.config.i2c.done();
     }
 }

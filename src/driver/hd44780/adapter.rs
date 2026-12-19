@@ -13,6 +13,15 @@ use super::{
     LCD_FLAG_CURSOROFF, LCD_FLAG_DISPLAYON, LCD_FLAG_ENTRYLEFT, LCD_FLAG_ENTRYSHIFTDECREMENT,
 };
 
+// HD44780 datasheet timing requirements: the supply must be stable for 40 ms
+// before the first instruction, a normal instruction takes up to 37 us to
+// execute, and clear display / return home take up to 1.52 ms. The delays
+// below meet or exceed those requirements with margin. They are explicit so
+// the sequence holds regardless of how much time the I2C bus itself consumes.
+const LCD_POWER_ON_DELAY_MS: u32 = 40;
+const LCD_INSTRUCTION_DELAY_US: u32 = 42;
+const LCD_CLEAR_HOME_DELAY_US: u32 = 1530;
+
 /// Trait for implementing an I2C adapter for a specific HD44780 device. Assumes the connection
 /// to the HD44780 controller from the adapter is via a 4 bit interface and the adapter has
 /// 8 GPIO pins available for the 4 bit data interface, RS, RW, and enable pins.
@@ -28,6 +37,9 @@ where
 
         self.hardware_init()
             .map_err(CharacterDisplayError::I2cError)?;
+
+        // Wait for the supply to stabilize before the first instruction.
+        self.device_config().delay.delay_ms(LCD_POWER_ON_DELAY_MS);
 
         let display_function: u8 = LCD_FLAG_4BITMODE | LCD_FLAG_2LINE | LCD_FLAG_5x8_DOTS;
         let display_control: u8 = LCD_FLAG_DISPLAYON | LCD_FLAG_CURSOROFF | LCD_FLAG_BLINKOFF;
@@ -46,12 +58,29 @@ where
             self.write_nibble_to_controller(controller, false, 0x03)?;
             self.device_config().delay.delay_us(150);
             self.write_nibble_to_controller(controller, false, 0x02)?;
+            self.device_config()
+                .delay
+                .delay_us(LCD_INSTRUCTION_DELAY_US);
 
+            // Each instruction needs its execution time before the next
+            // instruction is sent; clear display and return home take much
+            // longer than the other instructions.
             self.send_command_to_controller(controller, LCD_CMD_FUNCTIONSET | display_function)?;
+            self.device_config()
+                .delay
+                .delay_us(LCD_INSTRUCTION_DELAY_US);
             self.send_command_to_controller(controller, LCD_CMD_DISPLAYCONTROL | display_control)?;
+            self.device_config()
+                .delay
+                .delay_us(LCD_INSTRUCTION_DELAY_US);
             self.send_command_to_controller(controller, LCD_CMD_ENTRYMODESET | display_mode)?;
+            self.device_config()
+                .delay
+                .delay_us(LCD_INSTRUCTION_DELAY_US);
             self.send_command_to_controller(controller, LCD_CMD_CLEARDISPLAY)?;
+            self.device_config().delay.delay_us(LCD_CLEAR_HOME_DELAY_US);
             self.send_command_to_controller(controller, LCD_CMD_RETURNHOME)?;
+            self.device_config().delay.delay_us(LCD_CLEAR_HOME_DELAY_US);
         }
         // set up the display
         self.set_backlight(true)?;

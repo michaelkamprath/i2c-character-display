@@ -1,6 +1,10 @@
 # `i2c-character-display` Change Log
 
 ## [Unreleased]
+* Fixed an off-by-one error in the ST7032i `write_bytes` implementation that could panic when writing more than 81 bytes of data. It now returns `CharacterDisplayError::BufferTooSmall` as intended.
+* Added datasheet timing delays to the HD44780 adapter initialization sequence: a 40 ms power-on wait, 42 us after each normal instruction, and 1.53 ms after clear display and return home. Previously these instructions were sent back to back with no execution-time delays, which could drop instructions on faster I2C buses.
+* On displays with multiple HD44780 controllers, `home()` now homes all controllers instead of only the first one.
+* On displays with multiple HD44780 controllers, the cursor and blink state is now tracked as a single logical state: the cursor follows the active controller when the controller changes, and at most one controller shows a cursor at a time.
 ## [0.6.0] - TBD
 * **Breaking**: Removed deprecated `CharacterDisplayError::UnsupportedOperation` variant. Use `CharacterDisplayError::UnsupportedOperationWithMessage` instead.
 * Fixed clippy warnings for doc comment indentation.

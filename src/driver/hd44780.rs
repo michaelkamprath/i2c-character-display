@@ -73,18 +73,20 @@ const LCD_FLAG_1LINE: u8 = 0x00; //  LCD 1 line mode
 const LCD_FLAG_5x10_DOTS: u8 = 0x04; //  10 pixel high font mode
 const LCD_FLAG_5x8_DOTS: u8 = 0x00; //  8 pixel high font mode
 
-/// The number of HD44780 controllers that can be supported on one device
-const MAX_CONTROLLER_COUNT: usize = 2;
-
+/// HD44780 display actions. A display may use more than one HD44780 controller
+/// (for example the 40x4 display), but the controllers are presented to the
+/// user as a single logical display: the display state (function, control and
+/// entry mode) is tracked once, and the cursor and blink bits are applied only
+/// to the active controller so that at most one cursor is ever visible.
 pub struct HD44780<I2C, DELAY, DEVICE>
 where
     I2C: i2c::I2c,
     DELAY: DelayNs,
     DEVICE: HD44780AdapterTrait<I2C, DELAY>,
 {
-    display_function: [u8; MAX_CONTROLLER_COUNT],
-    display_control: [u8; MAX_CONTROLLER_COUNT],
-    display_mode: [u8; MAX_CONTROLLER_COUNT],
+    display_function: u8,
+    display_control: u8,
+    display_mode: u8,
     active_controller: usize,
     _marker: PhantomData<I2C>,
     _delay: PhantomData<DELAY>,
@@ -110,9 +112,9 @@ where
 {
     fn default() -> Self {
         Self {
-            display_function: [0; MAX_CONTROLLER_COUNT],
-            display_control: [0; MAX_CONTROLLER_COUNT],
-            display_mode: [0; MAX_CONTROLLER_COUNT],
+            display_function: 0,
+            display_control: 0,
+            display_mode: 0,
             active_controller: 0,
             _marker: PhantomData,
             _delay: PhantomData,
@@ -133,11 +135,9 @@ where
         display_control: u8,
         display_mode: u8,
     ) -> Result<(), CharacterDisplayError<I2C>> {
-        for controller in 0..DEVICE::controller_count() {
-            self.display_function[controller] = display_function;
-            self.display_control[controller] = display_control;
-            self.display_mode[controller] = display_mode;
-        }
+        self.display_function = display_function;
+        self.display_control = display_control;
+        self.display_mode = display_mode;
         self.active_controller = 0;
         Ok(())
     }
@@ -150,8 +150,19 @@ where
     }
 
     fn home(&mut self, device: &mut DEVICE) -> Result<(), CharacterDisplayError<I2C>> {
-        self.home_controller(device, 0)?;
+        // Home every controller so the whole logical display is reset, not
+        // just the first one.
+        for controller in 0..DEVICE::controller_count() {
+            self.home_controller(device, controller)?;
+        }
+        let controller_changed = self.active_controller != 0;
         self.active_controller = 0;
+        if controller_changed && self.cursor_or_blink_active() {
+            // The cursor and blink bits follow the active controller, so
+            // re-assert the display control: the newly active controller
+            // shows the cursor (if enabled) and the previous one hides it.
+            self.sync_display_control(device)?;
+        }
         Ok(())
     }
 
@@ -169,8 +180,16 @@ where
         }
 
         let (controller, controller_row) = device.row_to_controller_row(row);
+        let controller_changed = controller != self.active_controller;
         self.active_controller = controller;
-        self.set_cursor_controller(device, self.active_controller, col, controller_row)
+        self.set_cursor_controller(device, self.active_controller, col, controller_row)?;
+        if controller_changed && self.cursor_or_blink_active() {
+            // The cursor and blink bits follow the active controller, so
+            // re-assert the display control: the newly active controller
+            // shows the cursor (if enabled) and the previous one hides it.
+            self.sync_display_control(device)?;
+        }
+        Ok(())
     }
 
     fn show_cursor(
@@ -178,15 +197,12 @@ where
         device: &mut DEVICE,
         show_cursor: bool,
     ) -> Result<(), CharacterDisplayError<I2C>> {
-        for controller in 0..DEVICE::controller_count() {
-            let local_show_cursor = if controller == self.active_controller {
-                show_cursor
-            } else {
-                false
-            };
-            self.show_cursor_controller(device, controller, local_show_cursor)?;
+        if show_cursor {
+            self.display_control |= LCD_FLAG_CURSORON;
+        } else {
+            self.display_control &= !LCD_FLAG_CURSORON;
         }
-        Ok(())
+        self.sync_display_control(device)
     }
 
     fn blink_cursor(
@@ -194,15 +210,12 @@ where
         device: &mut DEVICE,
         blink_cursor: bool,
     ) -> Result<(), CharacterDisplayError<I2C>> {
-        for controller in 0..DEVICE::controller_count() {
-            let local_blink_cursor = if controller == self.active_controller {
-                blink_cursor
-            } else {
-                false
-            };
-            self.blink_cursor_controller(device, controller, local_blink_cursor)?;
+        if blink_cursor {
+            self.display_control |= LCD_FLAG_BLINKON;
+        } else {
+            self.display_control &= !LCD_FLAG_BLINKON;
         }
-        Ok(())
+        self.sync_display_control(device)
     }
 
     fn show_display(
@@ -210,10 +223,12 @@ where
         device: &mut DEVICE,
         show_display: bool,
     ) -> Result<(), CharacterDisplayError<I2C>> {
-        for controller in 0..DEVICE::controller_count() {
-            self.show_display_controller(device, controller, show_display)?;
+        if show_display {
+            self.display_control |= LCD_FLAG_DISPLAYON;
+        } else {
+            self.display_control &= !LCD_FLAG_DISPLAYON;
         }
-        Ok(())
+        self.sync_display_control(device)
     }
 
     fn scroll_left(&mut self, device: &mut DEVICE) -> Result<(), CharacterDisplayError<I2C>> {
@@ -231,17 +246,13 @@ where
     }
 
     fn left_to_right(&mut self, device: &mut DEVICE) -> Result<(), CharacterDisplayError<I2C>> {
-        for controller in 0..DEVICE::controller_count() {
-            self.left_to_right_controller(device, controller)?;
-        }
-        Ok(())
+        self.display_mode |= LCD_FLAG_ENTRYLEFT;
+        self.send_entry_mode(device)
     }
 
     fn right_to_left(&mut self, device: &mut DEVICE) -> Result<(), CharacterDisplayError<I2C>> {
-        for controller in 0..DEVICE::controller_count() {
-            self.right_to_left_controller(device, controller)?;
-        }
-        Ok(())
+        self.display_mode &= !LCD_FLAG_ENTRYLEFT;
+        self.send_entry_mode(device)
     }
 
     fn autoscroll(
@@ -249,10 +260,12 @@ where
         device: &mut DEVICE,
         autoscroll: bool,
     ) -> Result<(), CharacterDisplayError<I2C>> {
-        for controller in 0..DEVICE::controller_count() {
-            self.autoscroll_controller(device, controller, autoscroll)?;
+        if autoscroll {
+            self.display_mode |= LCD_FLAG_ENTRYSHIFTINCREMENT;
+        } else {
+            self.display_mode &= !LCD_FLAG_ENTRYSHIFTINCREMENT;
         }
-        Ok(())
+        self.send_entry_mode(device)
     }
 
     fn print(&mut self, device: &mut DEVICE, text: &str) -> Result<(), CharacterDisplayError<I2C>> {
@@ -366,60 +379,28 @@ where
         Ok(())
     }
 
-    /// Set the cursor visibility on a specific HD44780 controller.
-    pub fn show_cursor_controller(
+    /// Send the display control command to every controller. The cursor and
+    /// blink bits are applied only to the active controller; every other
+    /// controller receives them cleared, so a display with multiple
+    /// controllers behaves as a single logical display with a single cursor.
+    fn sync_display_control(
         &mut self,
         device: &mut DEVICE,
-        controller: usize,
-        show_cursor: bool,
     ) -> Result<(), CharacterDisplayError<I2C>> {
-        if show_cursor {
-            self.display_control[controller] |= LCD_FLAG_CURSORON;
-        } else {
-            self.display_control[controller] &= !LCD_FLAG_CURSORON;
+        for controller in 0..DEVICE::controller_count() {
+            let control = if controller == self.active_controller {
+                self.display_control
+            } else {
+                self.display_control & !(LCD_FLAG_CURSORON | LCD_FLAG_BLINKON)
+            };
+            self.send_command_to_controller(device, controller, LCD_CMD_DISPLAYCONTROL | control)?;
         }
-        self.send_command_to_controller(
-            device,
-            controller,
-            LCD_CMD_DISPLAYCONTROL | self.display_control[controller],
-        )
+        Ok(())
     }
 
-    /// Set the cursor blinking on a specific HD44780 controller device.
-    pub fn blink_cursor_controller(
-        &mut self,
-        device: &mut DEVICE,
-        controller: usize,
-        blink_cursor: bool,
-    ) -> Result<(), CharacterDisplayError<I2C>> {
-        if blink_cursor {
-            self.display_control[controller] |= LCD_FLAG_BLINKON;
-        } else {
-            self.display_control[controller] &= !LCD_FLAG_BLINKON;
-        }
-        self.send_command_to_controller(
-            device,
-            controller,
-            LCD_CMD_DISPLAYCONTROL | self.display_control[controller],
-        )
-    }
-
-    pub fn show_display_controller(
-        &mut self,
-        device: &mut DEVICE,
-        controller: usize,
-        show_display: bool,
-    ) -> Result<(), CharacterDisplayError<I2C>> {
-        if show_display {
-            self.display_control[controller] |= LCD_FLAG_DISPLAYON;
-        } else {
-            self.display_control[controller] &= !LCD_FLAG_DISPLAYON;
-        }
-        self.send_command_to_controller(
-            device,
-            controller,
-            LCD_CMD_DISPLAYCONTROL | self.display_control[controller],
-        )
+    /// Whether the cursor or blink bit is set in the logical display state.
+    fn cursor_or_blink_active(&self) -> bool {
+        (self.display_control & (LCD_FLAG_CURSORON | LCD_FLAG_BLINKON)) != 0
     }
 
     pub fn scroll_display_left_controller(
@@ -446,48 +427,15 @@ where
         )
     }
 
-    pub fn left_to_right_controller(
-        &mut self,
-        device: &mut DEVICE,
-        controller: usize,
-    ) -> Result<(), CharacterDisplayError<I2C>> {
-        self.display_mode[controller] |= LCD_FLAG_ENTRYLEFT;
-        self.send_command_to_controller(
-            device,
-            controller,
-            LCD_CMD_ENTRYMODESET | self.display_mode[controller],
-        )
-    }
-
-    pub fn right_to_left_controller(
-        &mut self,
-        device: &mut DEVICE,
-        controller: usize,
-    ) -> Result<(), CharacterDisplayError<I2C>> {
-        self.display_mode[controller] &= !LCD_FLAG_ENTRYLEFT;
-        self.send_command_to_controller(
-            device,
-            controller,
-            LCD_CMD_ENTRYMODESET | self.display_mode[controller],
-        )
-    }
-
-    pub fn autoscroll_controller(
-        &mut self,
-        device: &mut DEVICE,
-        controller: usize,
-        autoscroll: bool,
-    ) -> Result<(), CharacterDisplayError<I2C>> {
-        if autoscroll {
-            self.display_mode[controller] |= LCD_FLAG_ENTRYSHIFTINCREMENT;
-        } else {
-            self.display_mode[controller] &= !LCD_FLAG_ENTRYSHIFTINCREMENT;
+    /// Send the entry mode command to every controller.
+    fn send_entry_mode(&mut self, device: &mut DEVICE) -> Result<(), CharacterDisplayError<I2C>> {
+        for controller in 0..DEVICE::controller_count() {
+            self.send_command_to_controller(
+                device,
+                controller,
+                LCD_CMD_ENTRYMODESET | self.display_mode,
+            )?;
         }
-        self.send_command_to_controller(
-            device,
-            controller,
-            LCD_CMD_ENTRYMODESET | self.display_mode[controller],
-        )?;
         Ok(())
     }
 
@@ -748,6 +696,194 @@ mod lib_tests {
 
         actions.left_to_right(&mut driver).unwrap();
         actions.right_to_left(&mut driver).unwrap();
+
+        driver.i2c().done();
+    }
+
+    /// `home()` must return every controller of a multi-controller display to
+    /// the home position, not just the first one.
+    #[test]
+    fn test_home_homes_all_controllers() {
+        let i2c_address = 0x27_u8;
+        let expected_i2c_transactions = std::vec![
+            // RETURNHOME (0x02) to controller 0 (enable1)
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0100]), // high nibble 0x0, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable1=0
+            I2cTransaction::write(i2c_address, std::vec![0b0010_0100]), // low nibble 0x2, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // low nibble 0x2, enable1=0
+            // RETURNHOME (0x02) to controller 1 (enable2)
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0010]), // high nibble 0x0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b0010_0010]), // low nibble 0x2, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // low nibble 0x2, enable2=0
+        ];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut driver = DualHD44780PCF8574T::new_adapter(DeviceSetupConfig {
+            i2c,
+            address: i2c_address,
+            lcd_type: LcdDisplayType::Lcd40x4,
+            delay: NoopDelay,
+        });
+        let mut actions = DualHD44780PCF8574T::default();
+
+        assert!(actions.home(&mut driver).is_ok());
+
+        driver.i2c().done();
+    }
+
+    /// The cursor and blink bits are applied only to the active controller;
+    /// every other controller receives them cleared, so only one cursor is
+    /// ever visible on a multi-controller display.
+    #[test]
+    fn test_show_cursor_applies_to_active_controller_only() {
+        let i2c_address = 0x27_u8;
+        let expected_i2c_transactions = std::vec![
+            // controller 0 (active): DISPLAYCONTROL | 0x0A (display on, cursor on)
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0100]), // high nibble 0x0, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable1=0
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0100]), // low nibble 0xA, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0000]), // low nibble 0xA, enable1=0
+            // controller 1 (not active): DISPLAYCONTROL | 0x08 (display on, cursor bit cleared)
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0010]), // high nibble 0x0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0010]), // low nibble 0x8, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0000]), // low nibble 0x8, enable2=0
+        ];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut driver = DualHD44780PCF8574T::new_adapter(DeviceSetupConfig {
+            i2c,
+            address: i2c_address,
+            lcd_type: LcdDisplayType::Lcd40x4,
+            delay: NoopDelay,
+        });
+        let mut actions = DualHD44780PCF8574T::default();
+
+        assert!(actions.show_cursor(&mut driver, true).is_ok());
+
+        driver.i2c().done();
+    }
+
+    /// The single visible cursor follows the active controller: moving the
+    /// cursor to a row on the second controller turns the cursor off on the
+    /// first controller and on at the new position.
+    #[test]
+    fn test_cursor_follows_active_controller() {
+        let i2c_address = 0x27_u8;
+        let expected_i2c_transactions = std::vec![
+            // show_cursor(true): controller 0 (active) gets the cursor bit ...
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0100]), // high nibble 0x0, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable1=0
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0100]), // low nibble 0xA, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0000]), // low nibble 0xA, enable1=0
+            // ... and controller 1 receives it cleared
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0010]), // high nibble 0x0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0010]), // low nibble 0x8, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0000]), // low nibble 0x8, enable2=0
+            // set_cursor(0, 2): row 2 is on controller 1; SETDDRAMADDR 0x80
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0010]), // high nibble 0x8, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0000]), // high nibble 0x8, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0010]), // low nibble 0x0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // low nibble 0x0, enable2=0
+            // the active controller changed, so the display control is
+            // re-asserted: controller 0 (no longer active) gets the cursor
+            // bit cleared ...
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0100]), // high nibble 0x0, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable1=0
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0100]), // low nibble 0x8, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0000]), // low nibble 0x8, enable1=0
+            // ... and controller 1 (now active) gets the cursor bit at the
+            // new position
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0010]), // high nibble 0x0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0010]), // low nibble 0xA, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0000]), // low nibble 0xA, enable2=0
+        ];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut driver = DualHD44780PCF8574T::new_adapter(DeviceSetupConfig {
+            i2c,
+            address: i2c_address,
+            lcd_type: LcdDisplayType::Lcd40x4,
+            delay: NoopDelay,
+        });
+        let mut actions = DualHD44780PCF8574T::default();
+
+        assert!(actions.show_cursor(&mut driver, true).is_ok());
+        assert!(actions.set_cursor(&mut driver, 0, 2).is_ok());
+
+        driver.i2c().done();
+    }
+
+    /// `home()` with the cursor active on the second controller returns the
+    /// whole logical display home: both controllers are homed and the single
+    /// visible cursor ends up on the first controller.
+    #[test]
+    fn test_home_resets_cursor_to_first_controller() {
+        let i2c_address = 0x27_u8;
+        let expected_i2c_transactions = std::vec![
+            // show_cursor(true): controller 0 (active) gets the cursor bit ...
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0100]), // high nibble 0x0, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable1=0
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0100]), // low nibble 0xA, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0000]), // low nibble 0xA, enable1=0
+            // ... and controller 1 receives it cleared
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0010]), // high nibble 0x0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0010]), // low nibble 0x8, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0000]), // low nibble 0x8, enable2=0
+            // set_cursor(0, 2) moves the active controller to controller 1
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0010]), // high nibble 0x8, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0000]), // high nibble 0x8, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0010]), // low nibble 0x0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // low nibble 0x0, enable2=0
+            // the cursor follows: controller 0 gets the cursor bit cleared ...
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0100]), // high nibble 0x0, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable1=0
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0100]), // low nibble 0x8, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0000]), // low nibble 0x8, enable1=0
+            // ... and controller 1 gets it at the new position
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0010]), // high nibble 0x0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0010]), // low nibble 0xA, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0000]), // low nibble 0xA, enable2=0
+            // home(): RETURNHOME (0x02) to controller 0
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0100]), // high nibble 0x0, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable1=0
+            I2cTransaction::write(i2c_address, std::vec![0b0010_0100]), // low nibble 0x2, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // low nibble 0x2, enable1=0
+            // home(): RETURNHOME (0x02) to controller 1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0010]), // high nibble 0x0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b0010_0010]), // low nibble 0x2, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // low nibble 0x2, enable2=0
+            // the active controller changed, so the cursor is re-asserted on
+            // controller 0 (active) ...
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0100]), // high nibble 0x0, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable1=0
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0100]), // low nibble 0xA, enable1=1
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0000]), // low nibble 0xA, enable1=0
+            // ... and cleared on controller 1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0010]), // high nibble 0x0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b0000_0000]), // high nibble 0x0, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0010]), // low nibble 0x8, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0000]), // low nibble 0x8, enable2=0
+        ];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let mut driver = DualHD44780PCF8574T::new_adapter(DeviceSetupConfig {
+            i2c,
+            address: i2c_address,
+            lcd_type: LcdDisplayType::Lcd40x4,
+            delay: NoopDelay,
+        });
+        let mut actions = DualHD44780PCF8574T::default();
+
+        assert!(actions.show_cursor(&mut driver, true).is_ok());
+        assert!(actions.set_cursor(&mut driver, 0, 2).is_ok());
+        assert!(actions.home(&mut driver).is_ok());
 
         driver.i2c().done();
     }

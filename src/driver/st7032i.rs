@@ -21,7 +21,7 @@ const LCD_FLAG_INSTRUCTION_NORMAL: u8 = 0x00;
 const LCD_CMD_SET_CONTRAST_LOW: u8 = 0x70;
 const LCD_CMD_SET_PWR_ICON_CONTRAST_HI: u8 = 0x50;
 
-const MAX_BUFFER_SIZE: usize = 82; // 80 bytes of data + 2 control bytes.
+const MAX_BUFFER_SIZE: usize = 82; // one control byte + up to 81 bytes of data.
 
 /// AIP31068 device driver implementation
 pub struct ST7032i<I2C, DELAY>
@@ -148,7 +148,7 @@ where
         self.buffer[idx] = control_byte | CONTROL_LAST_BYTE;
         idx += 1;
         for byte in &data[..data.len()] {
-            if idx > MAX_BUFFER_SIZE {
+            if idx >= MAX_BUFFER_SIZE {
                 return Err(CharacterDisplayError::BufferTooSmall);
             }
             self.buffer[idx] = *byte;
@@ -537,6 +537,50 @@ mod lib_tests {
             .is_ok()
         );
         assert!(display.set_contrast(&mut device, contrast_value).is_ok());
+        device.i2c().done();
+    }
+
+    /// The buffer holds one control byte plus at most 81 bytes of data, so an
+    /// 82-byte write must be rejected with `BufferTooSmall` instead of
+    /// overflowing the buffer.
+    #[test]
+    fn test_write_bytes_buffer_too_small() {
+        let i2c_address = 0x3e;
+        let data = [0x41u8; 82];
+        let i2c = I2cMock::new(&[]);
+        let config = DeviceSetupConfig {
+            i2c,
+            address: i2c_address,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        };
+        let mut device = ST7032i::new(config);
+
+        let result = device.write_bytes(true, &data);
+        assert!(matches!(result, Err(CharacterDisplayError::BufferTooSmall)));
+        device.i2c().done();
+    }
+
+    /// 81 bytes of data is the maximum that fits in the buffer alongside the
+    /// control byte and must be sent without error.
+    #[test]
+    fn test_write_bytes_max_capacity() {
+        let i2c_address = 0x3e;
+        let data = [0x41u8; 81];
+        let mut expected = std::vec![0b0100_0000]; // control byte: data, last byte
+        expected.extend_from_slice(&data);
+        let expected_i2c_transactions = std::vec![I2cTransaction::write(i2c_address, expected)];
+
+        let i2c = I2cMock::new(&expected_i2c_transactions);
+        let config = DeviceSetupConfig {
+            i2c,
+            address: i2c_address,
+            lcd_type: LcdDisplayType::Lcd16x2,
+            delay: NoopDelay,
+        };
+        let mut device = ST7032i::new(config);
+
+        assert!(device.write_bytes(true, &data).is_ok());
         device.i2c().done();
     }
 }
