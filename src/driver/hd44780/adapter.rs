@@ -7,9 +7,9 @@ use crate::{
 };
 use embedded_hal::{delay::DelayNs, i2c};
 
-use super::{
-    LCD_FLAG_5x8_DOTS, LCD_CMD_CLEARDISPLAY, LCD_CMD_DISPLAYCONTROL, LCD_CMD_ENTRYMODESET,
-    LCD_CMD_FUNCTIONSET, LCD_CMD_RETURNHOME, LCD_FLAG_2LINE, LCD_FLAG_4BITMODE, LCD_FLAG_BLINKOFF,
+use crate::driver::commands::{
+    LCD_CMD_CLEARDISPLAY, LCD_CMD_DISPLAYCONTROL, LCD_CMD_ENTRYMODESET, LCD_CMD_FUNCTIONSET,
+    LCD_CMD_RETURNHOME, LCD_FLAG_2LINE, LCD_FLAG_4BITMODE, LCD_FLAG_5X8_DOTS, LCD_FLAG_BLINKOFF,
     LCD_FLAG_CURSOROFF, LCD_FLAG_DISPLAYON, LCD_FLAG_ENTRYLEFT, LCD_FLAG_ENTRYSHIFTDECREMENT,
 };
 
@@ -41,7 +41,7 @@ where
         // Wait for the supply to stabilize before the first instruction.
         self.device_config().delay.delay_ms(LCD_POWER_ON_DELAY_MS);
 
-        let display_function: u8 = LCD_FLAG_4BITMODE | LCD_FLAG_2LINE | LCD_FLAG_5x8_DOTS;
+        let display_function: u8 = LCD_FLAG_4BITMODE | LCD_FLAG_2LINE | LCD_FLAG_5X8_DOTS;
         let display_control: u8 = LCD_FLAG_DISPLAYON | LCD_FLAG_CURSOROFF | LCD_FLAG_BLINKOFF;
         let display_mode: u8 = LCD_FLAG_ENTRYLEFT | LCD_FLAG_ENTRYSHIFTDECREMENT;
 
@@ -98,7 +98,7 @@ where
 
     fn device_config(&mut self) -> &mut DeviceSetupConfig<I2C, DELAY>;
 
-    /// Determines of display type is supported by this adapter
+    /// Determines if display type is supported by this adapter
     fn is_supported(display_type: LcdDisplayType) -> bool;
 
     /// Returns the bitfield value for the adapter

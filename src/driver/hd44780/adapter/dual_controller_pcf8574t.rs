@@ -8,9 +8,9 @@ use crate::{
 
 use super::HD44780AdapterTrait;
 
-// Configuration for the PCF8574T based 4-bit LCD interface soldto dual HD44780 controllers
+// Configuration for the PCF8574T based 4-bit LCD interface sold to dual HD44780 controllers
 bitfield! {
-    pub struct DualHD44780_PCF8574TBitField(u8);
+    pub struct DualHD44780PCF8574TBitField(u8);
     impl Debug;
     impl BitAnd;
     pub rs, set_rs: 0, 0;
@@ -20,32 +20,32 @@ bitfield! {
     pub data, set_data: 7, 4;
 }
 
-impl Clone for DualHD44780_PCF8574TBitField {
+impl Clone for DualHD44780PCF8574TBitField {
     fn clone(&self) -> Self {
         Self(self.0)
     }
 }
 
 /// Adapter based on the PCF8574T I2C GPIO expander interfacing with two HD44780 LCD controller
-/// via a 4-bit interface. The two controllers enable LCD screen sizes lik 40x4.
-pub struct DualHD44780_PCF8574TAdapter<I2C, DELAY>
+/// via a 4-bit interface. The two controllers enable LCD screen sizes like 40x4.
+pub struct DualHD44780PCF8574TAdapter<I2C, DELAY>
 where
     I2C: i2c::I2c,
     DELAY: DelayNs,
 {
-    bits: DualHD44780_PCF8574TBitField,
+    bits: DualHD44780PCF8574TBitField,
     config: DeviceSetupConfig<I2C, DELAY>,
     _marker: PhantomData<I2C>,
 }
 
-impl<I2C, DELAY> DeviceHardwareTrait<I2C, DELAY> for DualHD44780_PCF8574TAdapter<I2C, DELAY>
+impl<I2C, DELAY> DeviceHardwareTrait<I2C, DELAY> for DualHD44780PCF8574TAdapter<I2C, DELAY>
 where
     I2C: i2c::I2c,
     DELAY: DelayNs,
 {
     fn new(config: DeviceSetupConfig<I2C, DELAY>) -> Self {
         Self {
-            bits: DualHD44780_PCF8574TBitField(0),
+            bits: DualHD44780PCF8574TBitField(0),
             config,
             _marker: PhantomData,
         }
@@ -88,7 +88,7 @@ where
     }
 }
 
-impl<I2C, DELAY> HD44780AdapterTrait<I2C, DELAY> for DualHD44780_PCF8574TAdapter<I2C, DELAY>
+impl<I2C, DELAY> HD44780AdapterTrait<I2C, DELAY> for DualHD44780PCF8574TAdapter<I2C, DELAY>
 where
     I2C: i2c::I2c,
     DELAY: DelayNs,
@@ -165,7 +165,7 @@ mod tests {
 
     #[test]
     fn test_bad_device_id() {
-        let mut config = DualHD44780_PCF8574TAdapter::new(DeviceSetupConfig {
+        let mut config = DualHD44780PCF8574TAdapter::new(DeviceSetupConfig {
             i2c: I2cMock::new(&[]),
             address: 0x27,
             lcd_type: LcdDisplayType::Lcd40x4,
@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn test_dual_hd44780_adapter() {
-        let mut config = DualHD44780_PCF8574TAdapter::new(DeviceSetupConfig {
+        let mut config = DualHD44780PCF8574TAdapter::new(DeviceSetupConfig {
             i2c: I2cMock::new(&[
                 I2cTransaction::write(0x27, std::vec![0b1010_1101]),
                 I2cTransaction::write(0x27, std::vec![0b0101_0010]),
@@ -205,7 +205,7 @@ mod tests {
 
         assert_eq!(config.bits(), 0b10101101);
         assert_eq!(
-            DualHD44780_PCF8574TAdapter::<I2cMock, NoopDelay>::default_i2c_address(),
+            DualHD44780PCF8574TAdapter::<I2cMock, NoopDelay>::default_i2c_address(),
             0x27
         );
 
@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn test_dual_hd44780_adapter_write_bits_to_gpio() {
         let expected_transactions = [I2cTransaction::write(0x27, std::vec![0b10100011])];
-        let mut config = DualHD44780_PCF8574TAdapter::new(DeviceSetupConfig {
+        let mut config = DualHD44780PCF8574TAdapter::new(DeviceSetupConfig {
             i2c: I2cMock::new(&expected_transactions),
             address: 0x27,
             lcd_type: LcdDisplayType::Lcd40x4,
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn test_row_to_controller_row() {
-        let mut config = DualHD44780_PCF8574TAdapter::new(DeviceSetupConfig {
+        let mut config = DualHD44780PCF8574TAdapter::new(DeviceSetupConfig {
             i2c: I2cMock::new(&[]),
             address: 0x27,
             lcd_type: LcdDisplayType::Lcd40x4,

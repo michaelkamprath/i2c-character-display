@@ -1,6 +1,7 @@
 # `i2c-character-display` Change Log
 
 ## [Unreleased]
+* Documentation: synced the README with the library docs, corrected the example dependency version, and fixed typos throughout the docs.
 * Fixed an off-by-one error in the ST7032i `write_bytes` implementation that could panic when writing more than 81 bytes of data. It now returns `CharacterDisplayError::BufferTooSmall` as intended.
 * Added datasheet timing delays to the HD44780 adapter initialization sequence: a 40 ms power-on wait, 42 us after each normal instruction, and 1.53 ms after clear display and return home. Previously these instructions were sent back to back with no execution-time delays, which could drop instructions on faster I2C buses.
 * On displays with multiple HD44780 controllers, `home()` now homes all controllers instead of only the first one.
@@ -15,8 +16,8 @@
 * Fixed several bugs and improved documentation.
 
 ## [0.5.0] - 2025-02-16
-* Refactored code base to make it easier to add support for new character display controllers which minmal duplication of code.
-* Added support for the ST7032i conrtroller
+* Refactored code base to make it easier to add support for new character display controllers which minimal duplication of code.
+* Added support for the ST7032i controller
 
 ## [0.4.0] - 2024-11-24
 * Completely refactored code to enable different controller types.
@@ -25,7 +26,7 @@
 
 ## [0.3.0] - 2024-11-03
 * Added support for data reads from the LCD Character Display for I2C adapters that support it. Refactored code to support this.
-* Improved docuemntation
+* Improved documentation
 
 ## [0.2.1] - 2024-10-26
 * Added support for `ufmt`

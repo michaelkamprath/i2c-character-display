@@ -4,7 +4,6 @@ use crate::{
     driver::DeviceHardwareTrait, CharacterDisplayError, DeviceSetupConfig, LcdDisplayType,
 };
 
-const CONTROL_NOT_LAST_BYTE: u8 = 0b1000_0000; // Another control byte will follow the next data byte.
 const CONTROL_LAST_BYTE: u8 = 0b0000_0000; // Last control byte. Only a stream of data bytes will follow.
 const CONTROL_RS_DATA: u8 = 0b0100_0000;
 const CONTROL_RS_COMMAND: u8 = 0b0000_0000;
@@ -58,17 +57,18 @@ where
     }
 
     fn init(&mut self) -> Result<(u8, u8, u8), CharacterDisplayError<I2C>> {
-        use crate::driver::standard::{
-            LCD_FLAG_5x8_DOTS, LCD_CMD_CLEARDISPLAY, LCD_CMD_DISPLAYCONTROL, LCD_CMD_ENTRYMODESET,
-            LCD_CMD_FUNCTIONSET, LCD_FLAG_2LINE, LCD_FLAG_BLINKOFF, LCD_FLAG_CURSOROFF,
-            LCD_FLAG_DISPLAYON, LCD_FLAG_ENTRYLEFT, LCD_FLAG_ENTRYSHIFTDECREMENT,
+        use crate::driver::commands::{
+            LCD_CMD_CLEARDISPLAY, LCD_CMD_DISPLAYCONTROL, LCD_CMD_ENTRYMODESET,
+            LCD_CMD_FUNCTIONSET, LCD_FLAG_2LINE, LCD_FLAG_5X8_DOTS, LCD_FLAG_BLINKOFF,
+            LCD_FLAG_CURSOROFF, LCD_FLAG_DISPLAYON, LCD_FLAG_ENTRYLEFT,
+            LCD_FLAG_ENTRYSHIFTDECREMENT,
         };
 
         // wait 15 ms for power on
         self.config.delay.delay_ms(15);
 
         // send function set command
-        let display_function: u8 = LCD_FLAG_2LINE | LCD_FLAG_5x8_DOTS;
+        let display_function: u8 = LCD_FLAG_2LINE | LCD_FLAG_5X8_DOTS;
         self.write_bytes(false, &[LCD_CMD_FUNCTIONSET | display_function])?;
 
         // wait 39 us
@@ -95,7 +95,7 @@ where
     }
 
     /// write one or more bytes to the display.
-    /// The `rs_setting` parameter indcate if the data is a command or data. `true` for data, `false` for command.
+    /// The `rs_setting` parameter indicate if the data is a command or data. `true` for data, `false` for command.
     fn write_bytes(
         &mut self,
         rs_setting: bool,

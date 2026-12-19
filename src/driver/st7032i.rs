@@ -1,7 +1,7 @@
 use crate::driver::{
-    standard::{
-        LCD_FLAG_5x8_DOTS, LCD_CMD_CLEARDISPLAY, LCD_CMD_DISPLAYCONTROL, LCD_CMD_ENTRYMODESET,
-        LCD_CMD_FUNCTIONSET, LCD_FLAG_2LINE, LCD_FLAG_8BITMODE, LCD_FLAG_BLINKOFF,
+    commands::{
+        LCD_CMD_CLEARDISPLAY, LCD_CMD_DISPLAYCONTROL, LCD_CMD_ENTRYMODESET, LCD_CMD_FUNCTIONSET,
+        LCD_FLAG_2LINE, LCD_FLAG_5X8_DOTS, LCD_FLAG_8BITMODE, LCD_FLAG_BLINKOFF,
         LCD_FLAG_CURSOROFF, LCD_FLAG_DISPLAYON, LCD_FLAG_ENTRYLEFT, LCD_FLAG_ENTRYSHIFTDECREMENT,
     },
     CharacterDisplayError, DeviceHardwareTrait, DeviceSetupConfig, LcdDisplayType,
@@ -11,12 +11,11 @@ use embedded_hal::{delay::DelayNs, i2c};
 use super::standard::StandardCharacterDisplayHandler;
 use super::DisplayActionsTrait;
 
-const CONTROL_NOT_LAST_BYTE: u8 = 0b1000_0000; // Another control byte will follow the next data byte.
 const CONTROL_LAST_BYTE: u8 = 0b0000_0000; // Last control byte. Only a stream of data bytes will follow.
 const CONTROL_RS_DATA: u8 = 0b0100_0000;
 const CONTROL_RS_COMMAND: u8 = 0b0000_0000;
 
-const LCD_FLAG_INSTUCTION_EXTENSION: u8 = 0x01;
+const LCD_FLAG_INSTRUCTION_EXTENSION: u8 = 0x01;
 const LCD_FLAG_INSTRUCTION_NORMAL: u8 = 0x00;
 const LCD_CMD_SET_CONTRAST_LOW: u8 = 0x70;
 const LCD_CMD_SET_PWR_ICON_CONTRAST_HI: u8 = 0x50;
@@ -75,14 +74,14 @@ where
 
         // send function set command
         let display_function: u8 =
-            LCD_FLAG_8BITMODE | LCD_FLAG_2LINE | LCD_FLAG_5x8_DOTS | LCD_FLAG_INSTRUCTION_NORMAL;
+            LCD_FLAG_8BITMODE | LCD_FLAG_2LINE | LCD_FLAG_5X8_DOTS | LCD_FLAG_INSTRUCTION_NORMAL;
         self.write_bytes(false, &[LCD_CMD_FUNCTIONSET | display_function])?;
         self.config.delay.delay_us(27);
 
         // place the device into extended instruction mode
         self.write_bytes(
             false,
-            &[LCD_CMD_FUNCTIONSET | display_function | LCD_FLAG_INSTUCTION_EXTENSION],
+            &[LCD_CMD_FUNCTIONSET | display_function | LCD_FLAG_INSTRUCTION_EXTENSION],
         )?;
         self.config.delay.delay_us(27);
 
@@ -128,7 +127,7 @@ where
     }
 
     /// write one or more bytes to the display.
-    /// The `rs_setting` parameter indcate if the data is a command or data. `true` for data, `false` for command.
+    /// The `rs_setting` parameter indicate if the data is a command or data. `true` for data, `false` for command.
     fn write_bytes(
         &mut self,
         rs_setting: bool,
@@ -300,7 +299,7 @@ where
     }
 
     /// Sets the contrast setting of the display (if supported).
-    /// The constrat value os a 6-bit value, and will be masked to 0x3F.
+    /// The contrast value is a 6-bit value, and will be masked to 0x3F.
     fn set_contrast(
         &mut self,
         device: &mut DEVICE,
@@ -314,7 +313,7 @@ where
             false,
             &[LCD_CMD_FUNCTIONSET
                 | self.base.get_display_function()
-                | LCD_FLAG_INSTUCTION_EXTENSION],
+                | LCD_FLAG_INSTRUCTION_EXTENSION],
         )?;
         device.delay().delay_us(27);
 

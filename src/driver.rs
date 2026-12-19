@@ -1,4 +1,5 @@
 pub mod aip31068;
+pub mod commands;
 pub mod hd44780;
 pub mod st7032i;
 pub mod standard;
@@ -88,7 +89,7 @@ where
     ) -> Result<(), CharacterDisplayError<I2C>>;
 }
 
-/// Trait for display actions. Embodies the display commnands that can be performed on the device.
+/// Trait for display actions. Embodies the display commands that can be performed on the device.
 /// Works with the `DeviceHardwareTrait` to perform the actions on the device to effect the desire
 /// display operation.
 pub trait DisplayActionsTrait<I2C, DELAY, DEVICE>: Default

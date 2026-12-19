@@ -5,7 +5,7 @@
 //! - **[Adafruit I2C/SPI LCD Backpack](https://www.adafruit.com/product/292)** - This is a simple I2C adapter for HD44780 character displays that can be used with either I2C
 //!   or SPI. It is available from Adafruit and other retailers. This library only supports the I2C interface of this adapter.
 //! - **PCF8574-based I2C adapter** - These adapters are ubiquitous on eBay and AliExpress and have no clear branding. Furthermore, some HD44780-based character
-//!   display makers, such as [Surenoo](https://www.surenoo.com), integrate a PCF8574T directly on the display board enabling I2C connections without a seperate adapter.
+//!   display makers, such as [Surenoo](https://www.surenoo.com), integrate a PCF8574T directly on the display board enabling I2C connections without a separate adapter.
 //!   The most common pin wiring uses 4 data pins and 3 control pins. Most models have the display's 4-bit mode data pins connected to P4-P7 of the PCF8574.
 //!   This library supports that configuration, though it would be straightforward to add support for other pin configurations.
 //! - **AiP31068** - This is a character display controller with a built-in I2C support. The command set is similar to the HD44780, but the controller
@@ -16,7 +16,7 @@
 //! Key features include:
 //! - Convenient high-level API for controlling many types of character display
 //! - Support for custom characters
-//! - Backlight control on hardwarware that supports it
+//! - Backlight control on hardware that supports it
 //! - `core::fmt::Write` implementation for easy use with the `write!` macro
 //! - Compatible with the `embedded-hal` traits v1.0 and later
 //! - Support for character displays that uses multiple HD44780 drivers, such as the 40x4 display
@@ -27,7 +27,7 @@
 //! Add this to your `Cargo.toml`:
 //! ```toml
 //! [dependencies]
-//! i2c-character-display = { version = "0.5", features = ["defmt"] }
+//! i2c-character-display = { version = "0.6", features = ["defmt"] }
 //! ```
 //! The `features = ["defmt"]` line is optional and enables the `defmt` feature, which allows the library's errors to be used with the `defmt` logging
 //! framework. Another optional feature is `features = ["ufmt"]`, which enables the `ufmt` feature, allowing the `uwriteln!` and `uwrite!` macros to be used.
@@ -88,6 +88,16 @@
 //! ```rust
 //! lcd.backlight(true)?.clear()?.home()?.print("Hello, world!")?;
 //! ```
+//!
+//! ### Error Handling
+//! The library uses `CharacterDisplayError` for all error conditions. Common variants include:
+//! - `I2cError(I2C::Error)` - An I2C bus error occurred
+//! - `RowOutOfRange` / `ColumnOutOfRange` - Cursor position is outside display bounds
+//! - `UnsupportedOperationWithMessage(&'static str)` - An operation is not supported by the current display/controller (e.g., backlight control on AiP31068, reading on ST7032i)
+//! - `ReadNotSupported` - Reading from the display is not supported by the I2C adapter
+//!
+//! The library provides `From<&CharacterDisplayError>` for `&'static str` to convert errors to human-readable messages.
+//!
 //! ### Reading from the display
 //! Some I2C adapters support reading data from the HD44780 controller. For the I2C adapters that support it, the `read_device_data` method can be used to read
 //! from either the CGRAM or DDRAM at the current cursor position. The `read_address_counter` method can be used to read the address counter from the HD44780 controller.
@@ -95,7 +105,7 @@
 //!
 //! ### Backlight control
 //! All HD44780 controllers support backlight control. The `backlight` method can be used to turn the backlight on or off. The AiP31068 controller does not support
-//! backlight control, and calling the `backlight` method with a AiP31068 controller will return an error.
+//! backlight control, and calling the `backlight` method with an AiP31068 controller will return an error.
 //!
 //! ### Multiple HD44780 controller character displays
 //! Some character displays, such as the 40x4 display, use two HD44780 controllers to drive the display. This library supports these displays by
@@ -104,7 +114,6 @@
 //! controller device based on the row number you select.
 //!
 #![no_std]
-#![allow(dead_code, non_camel_case_types, non_upper_case_globals)]
 use core::{fmt::Display, marker::PhantomData};
 
 use embedded_hal::{delay::DelayNs, i2c};
@@ -130,7 +139,7 @@ pub type AdafruitLCDBackpack<I2C, DELAY> = BaseCharacterDisplay<
 pub type CharacterDisplayDualHD44780<I2C, DELAY> = BaseCharacterDisplay<
     I2C,
     DELAY,
-    crate::driver::hd44780::adapter::dual_controller_pcf8574t::DualHD44780_PCF8574TAdapter<
+    crate::driver::hd44780::adapter::dual_controller_pcf8574t::DualHD44780PCF8574TAdapter<
         I2C,
         DELAY,
     >,
@@ -153,47 +162,7 @@ pub type CharacterDisplayST7032i<I2C, DELAY> = BaseCharacterDisplay<
     crate::driver::st7032i::ST7032iDisplayActions<I2C, DELAY>,
 >;
 
-// commands
-const LCD_CMD_CLEARDISPLAY: u8 = 0x01; //  Clear display, set cursor position to zero
-const LCD_CMD_RETURNHOME: u8 = 0x02; //  Set cursor position to zero
-const LCD_CMD_ENTRYMODESET: u8 = 0x04; //  Sets the entry mode
-const LCD_CMD_DISPLAYCONTROL: u8 = 0x08; //  Controls the display; does stuff like turning it off and on
-const LCD_CMD_CURSORSHIFT: u8 = 0x10; //  Lets you move the cursor
-const LCD_CMD_FUNCTIONSET: u8 = 0x20; //  Used to send the function to set to the display
-const LCD_CMD_SETCGRAMADDR: u8 = 0x40; //  Used to set the CGRAM (character generator RAM) with characters
-const LCD_CMD_SETDDRAMADDR: u8 = 0x80; //  Used to set the DDRAM (Display Data RAM)
-
-// flags for display entry mode
-const LCD_FLAG_ENTRYRIGHT: u8 = 0x00; //  Used to set text to flow from right to left
-const LCD_FLAG_ENTRYLEFT: u8 = 0x02; //  Uset to set text to flow from left to right
-const LCD_FLAG_ENTRYSHIFTINCREMENT: u8 = 0x01; //  Used to 'right justify' text from the cursor
-const LCD_FLAG_ENTRYSHIFTDECREMENT: u8 = 0x00; //  Used to 'left justify' text from the cursor
-
-// flags for display on/off control
-const LCD_FLAG_DISPLAYON: u8 = 0x04; //  Turns the display on
-const LCD_FLAG_DISPLAYOFF: u8 = 0x00; //  Turns the display off
-const LCD_FLAG_CURSORON: u8 = 0x02; //  Turns the cursor on
-const LCD_FLAG_CURSOROFF: u8 = 0x00; //  Turns the cursor off
-const LCD_FLAG_BLINKON: u8 = 0x01; //  Turns on the blinking cursor
-const LCD_FLAG_BLINKOFF: u8 = 0x00; //  Turns off the blinking cursor
-
-// flags for display/cursor shift
-const LCD_FLAG_DISPLAYMOVE: u8 = 0x08; //  Flag for moving the display
-const LCD_FLAG_CURSORMOVE: u8 = 0x00; //  Flag for moving the cursor
-const LCD_FLAG_MOVERIGHT: u8 = 0x04; //  Flag for moving right
-const LCD_FLAG_MOVELEFT: u8 = 0x00; //  Flag for moving left
-
-// flags for function set
-const LCD_FLAG_8BITMODE: u8 = 0x10; //  LCD 8 bit mode
-const LCD_FLAG_4BITMODE: u8 = 0x00; //  LCD 4 bit mode
-const LCD_FLAG_2LINE: u8 = 0x08; //  LCD 2 line mode
-const LCD_FLAG_1LINE: u8 = 0x00; //  LCD 1 line mode
-const LCD_FLAG_5x10_DOTS: u8 = 0x04; //  10 pixel high font mode
-const LCD_FLAG_5x8_DOTS: u8 = 0x00; //  8 pixel high font mode
-
 mod driver;
-
-const MAX_DEVICE_COUNT: usize = 2;
 
 /// Errors that can occur when using the LCD backpack
 #[non_exhaustive]
@@ -209,7 +178,7 @@ where
     ColumnOutOfRange,
     /// Formatting error
     FormattingError(core::fmt::Error),
-    /// The discplay type is not compatible with specific adapter.
+    /// The display type is not compatible with specific adapter.
     UnsupportedDisplayType,
     /// The requested operation is not supported by the adapter or controller.
     /// The string provides the name of the unsupported operation.
@@ -523,6 +492,7 @@ where
     }
 
     /// returns a reference to the I2C peripheral. mostly needed for testing
+    #[cfg(test)]
     fn i2c(&mut self) -> &mut I2C {
         self.device.i2c()
     }
@@ -748,7 +718,7 @@ mod lib_tests {
             I2cTransaction::write(i2c_address, std::vec![0b0010_0100]), // high nibble, rw=0, enable=1
             I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // high nibble, rw=0, enable=0
             // I2cTransaction::write(i2c_address, std::vec![0b0000_1000]),    // backlight on
-            // LCD_CMD_FUNCTIONSET | LCD_FLAG_4BITMODE | LCD_FLAG_5x8_DOTS | LCD_FLAG_2LINE
+            // LCD_CMD_FUNCTIONSET | LCD_FLAG_4BITMODE | LCD_FLAG_5X8_DOTS | LCD_FLAG_2LINE
             // = 0x20 | 0x00 | 0x00 | 0x08 = 0x28
             I2cTransaction::write(i2c_address, std::vec![0b0010_0100]), // high nibble, rw=0, enable=1
             I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // high nibble, rw=0, enable=0
@@ -811,7 +781,7 @@ mod lib_tests {
             I2cTransaction::write(i2c_address, std::vec![0x09, 0b0_0010_000]), // high nibble, rw=0, enable=0
             // turn on the backlight
             // I2cTransaction::write(i2c_address, std::vec![0b0000_1000]),    // backlight on
-            // LCD_CMD_FUNCTIONSET | LCD_FLAG_4BITMODE | LCD_FLAG_5x8_DOTS | LCD_FLAG_2LINE
+            // LCD_CMD_FUNCTIONSET | LCD_FLAG_4BITMODE | LCD_FLAG_5X8_DOTS | LCD_FLAG_2LINE
             // = 0x20 | 0x00 | 0x00 | 0x08 = 0x28
             I2cTransaction::write(i2c_address, std::vec![0x09, 0b0_0010_100]), // high nibble, rw=0, enable=1
             I2cTransaction::write(i2c_address, std::vec![0x09, 0b0_0010_000]), // high nibble, rw=0, enable=0
@@ -875,7 +845,7 @@ mod lib_tests {
             I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // high nibble, rw=0, enable=0
             // turn on the backlight
             // I2cTransaction::write(i2c_address, std::vec![0b0000_1000]),    // backlight on
-            // LCD_CMD_FUNCTIONSET | LCD_FLAG_4BITMODE | LCD_FLAG_5x8_DOTS | LCD_FLAG_2LINE
+            // LCD_CMD_FUNCTIONSET | LCD_FLAG_4BITMODE | LCD_FLAG_5X8_DOTS | LCD_FLAG_2LINE
             // = 0x20 | 0x00 | 0x00 | 0x08 = 0x28
             I2cTransaction::write(i2c_address, std::vec![0b0010_0100]), // high nibble, rw=0, enable=1
             I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // high nibble, rw=0, enable=0
@@ -919,7 +889,7 @@ mod lib_tests {
             I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // high nibble, rw=0, enable=0
             // turn on the backlight
             // I2cTransaction::write(i2c_address, std::vec![0b0000_1000]),    // backlight on
-            // LCD_CMD_FUNCTIONSET | LCD_FLAG_4BITMODE | LCD_FLAG_5x8_DOTS | LCD_FLAG_2LINE
+            // LCD_CMD_FUNCTIONSET | LCD_FLAG_4BITMODE | LCD_FLAG_5X8_DOTS | LCD_FLAG_2LINE
             // = 0x20 | 0x00 | 0x00 | 0x08 = 0x28
             I2cTransaction::write(i2c_address, std::vec![0b0010_0010]), // high nibble, rw=0, enable=1
             I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // high nibble, rw=0, enable=0

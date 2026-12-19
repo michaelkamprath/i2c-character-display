@@ -7,7 +7,7 @@
 // implements the HD44780AdapterTrait trait. The HD44780AdapterTrait is where specific I2C
 // hardware adapters are implemented for HD44780 displays. There are three implementations provided:
 //      * AdafruitLCDBackpackAdapter
-//      * DualHD44780_PCF8574TAdapter
+//      * DualHD44780PCF8574TAdapter
 //      * GenericPCF8574TAdapter.
 //
 
@@ -18,9 +18,16 @@ use embedded_hal::{delay::DelayNs, i2c};
 
 use crate::{
     driver::{
+        commands::{
+            LCD_CMD_CLEARDISPLAY, LCD_CMD_CURSORSHIFT, LCD_CMD_DISPLAYCONTROL,
+            LCD_CMD_ENTRYMODESET, LCD_CMD_RETURNHOME, LCD_CMD_SETCGRAMADDR, LCD_CMD_SETDDRAMADDR,
+            LCD_FLAG_BLINKON, LCD_FLAG_CURSORON, LCD_FLAG_DISPLAYMOVE, LCD_FLAG_DISPLAYON,
+            LCD_FLAG_ENTRYLEFT, LCD_FLAG_ENTRYSHIFTINCREMENT, LCD_FLAG_MOVELEFT,
+            LCD_FLAG_MOVERIGHT,
+        },
         hd44780::adapter::{
             adafruit_lcd_backpack::AdafruitLCDBackpackAdapter,
-            dual_controller_pcf8574t::DualHD44780_PCF8574TAdapter,
+            dual_controller_pcf8574t::DualHD44780PCF8574TAdapter,
             generic_pcf8574t::GenericPCF8574TAdapter, HD44780AdapterTrait,
         },
         DisplayActionsTrait,
@@ -33,45 +40,7 @@ pub type GenericHD44780PCF8574T<I2C, DELAY> =
 pub type AdafruitLCDBackpack<I2C, DELAY> =
     HD44780<I2C, DELAY, AdafruitLCDBackpackAdapter<I2C, DELAY>>;
 pub type DualHD44780PCF8574T<I2C, DELAY> =
-    HD44780<I2C, DELAY, DualHD44780_PCF8574TAdapter<I2C, DELAY>>;
-
-// commands
-const LCD_CMD_CLEARDISPLAY: u8 = 0x01; //  Clear display, set cursor position to zero
-const LCD_CMD_RETURNHOME: u8 = 0x02; //  Set cursor position to zero
-const LCD_CMD_ENTRYMODESET: u8 = 0x04; //  Sets the entry mode
-const LCD_CMD_DISPLAYCONTROL: u8 = 0x08; //  Controls the display; does stuff like turning it off and on
-const LCD_CMD_CURSORSHIFT: u8 = 0x10; //  Lets you move the cursor
-const LCD_CMD_FUNCTIONSET: u8 = 0x20; //  Used to send the function to set to the display
-const LCD_CMD_SETCGRAMADDR: u8 = 0x40; //  Used to set the CGRAM (character generator RAM) with characters
-const LCD_CMD_SETDDRAMADDR: u8 = 0x80; //  Used to set the DDRAM (Display Data RAM)
-
-// flags for display entry mode
-const LCD_FLAG_ENTRYRIGHT: u8 = 0x00; //  Used to set text to flow from right to left
-const LCD_FLAG_ENTRYLEFT: u8 = 0x02; //  Uset to set text to flow from left to right
-const LCD_FLAG_ENTRYSHIFTINCREMENT: u8 = 0x01; //  Used to 'right justify' text from the cursor
-const LCD_FLAG_ENTRYSHIFTDECREMENT: u8 = 0x00; //  Used to 'left justify' text from the cursor
-
-// flags for display on/off control
-const LCD_FLAG_DISPLAYON: u8 = 0x04; //  Turns the display on
-const LCD_FLAG_DISPLAYOFF: u8 = 0x00; //  Turns the display off
-const LCD_FLAG_CURSORON: u8 = 0x02; //  Turns the cursor on
-const LCD_FLAG_CURSOROFF: u8 = 0x00; //  Turns the cursor off
-const LCD_FLAG_BLINKON: u8 = 0x01; //  Turns on the blinking cursor
-const LCD_FLAG_BLINKOFF: u8 = 0x00; //  Turns off the blinking cursor
-
-// flags for display/cursor shift
-const LCD_FLAG_DISPLAYMOVE: u8 = 0x08; //  Flag for moving the display
-const LCD_FLAG_CURSORMOVE: u8 = 0x00; //  Flag for moving the cursor
-const LCD_FLAG_MOVERIGHT: u8 = 0x04; //  Flag for moving right
-const LCD_FLAG_MOVELEFT: u8 = 0x00; //  Flag for moving left
-
-// flags for function set
-const LCD_FLAG_8BITMODE: u8 = 0x10; //  LCD 8 bit mode
-const LCD_FLAG_4BITMODE: u8 = 0x00; //  LCD 4 bit mode
-const LCD_FLAG_2LINE: u8 = 0x08; //  LCD 2 line mode
-const LCD_FLAG_1LINE: u8 = 0x00; //  LCD 1 line mode
-const LCD_FLAG_5x10_DOTS: u8 = 0x04; //  10 pixel high font mode
-const LCD_FLAG_5x8_DOTS: u8 = 0x00; //  8 pixel high font mode
+    HD44780<I2C, DELAY, DualHD44780PCF8574TAdapter<I2C, DELAY>>;
 
 /// HD44780 display actions. A display may use more than one HD44780 controller
 /// (for example the 40x4 display), but the controllers are presented to the
@@ -498,7 +467,7 @@ mod lib_tests {
             I2cTransaction::write(i2c_address, std::vec![0b0010_0100]), // high nibble, rw=0, enable=1
             I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // high nibble, rw=0, enable=0
             // I2cTransaction::write(i2c_address, std::vec![0b0000_1000]),    // backlight on
-            // LCD_CMD_FUNCTIONSET | LCD_FLAG_4BITMODE | LCD_FLAG_5x8_DOTS | LCD_FLAG_2LINE
+            // LCD_CMD_FUNCTIONSET | LCD_FLAG_4BITMODE | LCD_FLAG_5X8_DOTS | LCD_FLAG_2LINE
             // = 0x20 | 0x00 | 0x00 | 0x08 = 0x28
             I2cTransaction::write(i2c_address, std::vec![0b0010_0100]), // high nibble, rw=0, enable=1
             I2cTransaction::write(i2c_address, std::vec![0b0010_0000]), // high nibble, rw=0, enable=0
@@ -641,18 +610,18 @@ mod lib_tests {
             // command = LCD_CMD_SETDDRAMADDR = 0x80
             // cursor = 20 + (row 1 offset =0x40) = 0x14 + 0x40 = 0x54)
             // byte to send = 0x80 | 0x54 = 0xD4
-            I2cTransaction::write(i2c_address, std::vec![0b1101_0100]), // high nibble 0xD, rw=0, enable1=1, enabl2=0
-            I2cTransaction::write(i2c_address, std::vec![0b1101_0000]), // high nibble 0xD, rw=0, enable1=0, enabl2=0
-            I2cTransaction::write(i2c_address, std::vec![0b0100_0100]), // low nibble 0x4, rw=0, enable1=1, enabl2=0
-            I2cTransaction::write(i2c_address, std::vec![0b0100_0000]), // low nibble 0x4, rw=0, enable1=0, enabl2=0
+            I2cTransaction::write(i2c_address, std::vec![0b1101_0100]), // high nibble 0xD, rw=0, enable1=1, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b1101_0000]), // high nibble 0xD, rw=0, enable1=0, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b0100_0100]), // low nibble 0x4, rw=0, enable1=1, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b0100_0000]), // low nibble 0x4, rw=0, enable1=0, enable2=0
             // now set cursor to (10,2), which is in the second controller
             // command = LCD_CMD_SETDDRAMADDR = 0x80
             // cursor = 10 + (2 row offset = 0x00) = 0x0A + 0x00
             // byte to send = 0x80 | 0x0A = 0x8A
-            I2cTransaction::write(i2c_address, std::vec![0b1000_0010]), // high nibble 0x8, rw=0, enable1=0, enabl2=1
-            I2cTransaction::write(i2c_address, std::vec![0b1000_0000]), // high nibble 0x8, rw=0, enable1=0, enabl2=0
-            I2cTransaction::write(i2c_address, std::vec![0b1010_0010]), // low nibble 0xA, rw=0, enable1=0, enabl2=1
-            I2cTransaction::write(i2c_address, std::vec![0b1010_0000]), // low nibble 0xA, rw=0, enable1=0, enabl2=0
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0010]), // high nibble 0x8, rw=0, enable1=0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b1000_0000]), // high nibble 0x8, rw=0, enable1=0, enable2=0
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0010]), // low nibble 0xA, rw=0, enable1=0, enable2=1
+            I2cTransaction::write(i2c_address, std::vec![0b1010_0000]), // low nibble 0xA, rw=0, enable1=0, enable2=0
         ]);
         let mut driver = DualHD44780PCF8574T::new_adapter(DeviceSetupConfig {
             i2c: i2c,

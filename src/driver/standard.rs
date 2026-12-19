@@ -1,46 +1,17 @@
 use crate::{
-    driver::{DeviceHardwareTrait, DisplayActionsTrait},
+    driver::{
+        commands::{
+            LCD_CMD_CLEARDISPLAY, LCD_CMD_CURSORSHIFT, LCD_CMD_DISPLAYCONTROL,
+            LCD_CMD_ENTRYMODESET, LCD_CMD_RETURNHOME, LCD_CMD_SETCGRAMADDR, LCD_CMD_SETDDRAMADDR,
+            LCD_FLAG_BLINKON, LCD_FLAG_CURSORON, LCD_FLAG_DISPLAYMOVE, LCD_FLAG_DISPLAYON,
+            LCD_FLAG_ENTRYLEFT, LCD_FLAG_ENTRYSHIFTINCREMENT, LCD_FLAG_MOVELEFT,
+            LCD_FLAG_MOVERIGHT,
+        },
+        DeviceHardwareTrait, DisplayActionsTrait,
+    },
     CharacterDisplayError,
 };
 use embedded_hal::{delay::DelayNs, i2c};
-
-// commands
-pub const LCD_CMD_CLEARDISPLAY: u8 = 0x01; //  Clear display, set cursor position to zero
-pub const LCD_CMD_RETURNHOME: u8 = 0x02; //  Set cursor position to zero
-pub const LCD_CMD_ENTRYMODESET: u8 = 0x04; //  Sets the entry mode
-pub const LCD_CMD_DISPLAYCONTROL: u8 = 0x08; //  Controls the display; does stuff like turning it off and on
-pub const LCD_CMD_CURSORSHIFT: u8 = 0x10; //  Lets you move the cursor
-pub const LCD_CMD_FUNCTIONSET: u8 = 0x20; //  Used to send the function to set to the display
-pub const LCD_CMD_SETCGRAMADDR: u8 = 0x40; //  Used to set the CGRAM (character generator RAM) with characters
-pub const LCD_CMD_SETDDRAMADDR: u8 = 0x80; //  Used to set the DDRAM (Display Data RAM)
-
-// flags for display entry mode
-pub const LCD_FLAG_ENTRYRIGHT: u8 = 0x00; //  Used to set text to flow from right to left
-pub const LCD_FLAG_ENTRYLEFT: u8 = 0x02; //  Uset to set text to flow from left to right
-pub const LCD_FLAG_ENTRYSHIFTINCREMENT: u8 = 0x01; //  Used to 'right justify' text from the cursor
-pub const LCD_FLAG_ENTRYSHIFTDECREMENT: u8 = 0x00; //  Used to 'left justify' text from the cursor
-
-// flags for display on/off control
-pub const LCD_FLAG_DISPLAYON: u8 = 0x04; //  Turns the display on
-pub const LCD_FLAG_DISPLAYOFF: u8 = 0x00; //  Turns the display off
-pub const LCD_FLAG_CURSORON: u8 = 0x02; //  Turns the cursor on
-pub const LCD_FLAG_CURSOROFF: u8 = 0x00; //  Turns the cursor off
-pub const LCD_FLAG_BLINKON: u8 = 0x01; //  Turns on the blinking cursor
-pub const LCD_FLAG_BLINKOFF: u8 = 0x00; //  Turns off the blinking cursor
-
-// flags for display/cursor shift
-pub const LCD_FLAG_DISPLAYMOVE: u8 = 0x08; //  Flag for moving the display
-pub const LCD_FLAG_CURSORMOVE: u8 = 0x00; //  Flag for moving the cursor
-pub const LCD_FLAG_MOVERIGHT: u8 = 0x04; //  Flag for moving right
-pub const LCD_FLAG_MOVELEFT: u8 = 0x00; //  Flag for moving left
-
-// flags for function set
-pub const LCD_FLAG_8BITMODE: u8 = 0x10; //  LCD 8 bit mode
-pub const LCD_FLAG_4BITMODE: u8 = 0x00; //  LCD 4 bit mode
-pub const LCD_FLAG_2LINE: u8 = 0x08; //  LCD 2 line mode
-pub const LCD_FLAG_1LINE: u8 = 0x00; //  LCD 1 line mode
-pub const LCD_FLAG_5x10_DOTS: u8 = 0x04; //  10 pixel high font mode
-pub const LCD_FLAG_5x8_DOTS: u8 = 0x00; //  8 pixel high font mode
 
 /// `StandardActionsHandler`` is a struct that implements the `DisplayActionsTrait` trait. Most of the
 /// character displays use a standard set of commands to control the display. This struct implements

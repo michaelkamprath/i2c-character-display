@@ -126,7 +126,7 @@ where
             .write(i2c_address, &[data_cntl.0])
             .map_err(CharacterDisplayError::I2cError)?;
 
-        // not that is is set up, read bytes into buffer
+        // note that it is set up, read bytes into buffer
         let mut data_buf = [0];
         for byte in buffer {
             *byte = 0;
@@ -168,7 +168,7 @@ where
     }
 
     fn is_busy(&mut self) -> Result<bool, CharacterDisplayError<I2C>> {
-        // need to set all data bits to HIGH to read, per PFC8574 data sheet description of Quasi-bidirectional I/Os
+        // need to set all data bits to HIGH to read, per PCF8574 data sheet description of Quasi-bidirectional I/Os
         let mut setup = self.bits.clone();
         setup.set_data(0b1111);
         setup.set_rs(0);
@@ -258,7 +258,7 @@ mod tests {
     };
 
     #[test]
-    fn test_generic_pcf8574t_compatiple_lcd_types() {
+    fn test_generic_pcf8574t_compatible_lcd_types() {
         // not exhaustive for compatible displays (is_supported == true)
         assert!(GenericPCF8574TAdapter::<I2cMock, NoopDelay>::is_supported(
             LcdDisplayType::Lcd16x2
@@ -331,14 +331,14 @@ mod tests {
     #[test]
     fn test_generic_pcf8574t_write_byte() {
         let expected_transactions = [
-            // wrtie byte 0xDE with RS = 1
+            // write byte 0xDE with RS = 1
             // write high nibble
             I2cTransaction::write(0x27, std::vec![0b11010101]), // enable = 1, rs = 1
             I2cTransaction::write(0x27, std::vec![0b11010001]), // enable = 0, rs = 1
             // write low nibble
             I2cTransaction::write(0x27, std::vec![0b11100101]), // enable = 1, rs = 1
             I2cTransaction::write(0x27, std::vec![0b11100001]), // enable = 0, rs = 1
-            // wrtie byte 0xAD with RS = 0
+            // write byte 0xAD with RS = 0
             // write high nibble
             I2cTransaction::write(0x27, std::vec![0b10100100]), // enable = 1, rs = 0
             I2cTransaction::write(0x27, std::vec![0b10100000]), // enable = 0, rs = 0
